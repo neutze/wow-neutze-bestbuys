@@ -1,6 +1,8 @@
 # Changelog
 
-## v0.1.0 — 2026-11-28
+## v0.1.0 — 2026-11-30
+- Shows below the one **Neutze's** options entry.
+- Every Neutze add-on now sits in one group and one category (**Neutze's**) in the AddOns list.
 - First release as its own add-on (before, part of the Neutze's Pantry download).
 - Best Buys: "Shopping for" and "Spec" menus at the top. Pick any of your characters (they show once they have logged in with Best Buys) and one of its specs: the list then uses that character's class, professions, bags and targets.
 - Every price shows as gold, silver and copper, each in its coin's colour with its coin icon (Best Buys, Junk, Repair, Restock), never as a bare copper number.

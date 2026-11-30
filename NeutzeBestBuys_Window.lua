@@ -18,6 +18,10 @@ local function DB()
   if d.withAH == nil then d.withAH = true end    -- open next to the auction house
   if d.short == nil then d.short = false end     -- only rows you are short of
   if d.all == nil then d.all = false end         -- also rows that don't fit your class and spec
+  if d.empty == nil then d.empty = false end     -- also rows with nothing found at your level
+  if d.showHidden == nil then d.showHidden = false end   -- also the rows you hid
+  d.collapsed = d.collapsed or {}                -- section title -> true: folded up
+  d.hidden = d.hidden or {}                      -- character key -> { macro -> true }: rows you hid
   return d
 end
 local function AccountDB()
@@ -177,7 +181,8 @@ local function Who()
   local class = me and myClass or rec.class
   local spec = WhoSpec()
   local stats = StatsOf(class, spec) or (me and SpecStats()) or (rec and rec.stats) or {}
-  local w = { me = me, class = class, spec = spec, stats = stats, rec = rec }
+  local w = { me = me, class = class, spec = spec, stats = stats, rec = rec,
+              level = me and UnitLevel("player") or (rec and rec.level) or UnitLevel("player") }
   w.has = function(prof) if me then return HasProfession(prof) end return rec.profs and rec.profs[prof] or false end
   w.want = function(sec, c) if me then return BF.Target(sec, c) end return rec.targets and rec.targets[c.macro] or 0 end
   w.have = function(c, e)
@@ -203,14 +208,35 @@ local function Ago(t)
   return math.floor(s / 86400) .. " days ago"
 end
 
+-- Less on screen (Johannes, 2026-11-29: "too much information"): rows with nothing found at your level stay out,
+-- a click on a section title folds it up, and a right-click on a row hides it for that character.
+local function Hidden(key)
+  local d = DB()
+  d.hidden[key or WhoKey()] = d.hidden[key or WhoKey()] or {}
+  return d.hidden[key or WhoKey()]
+end
+-- Sections in the order you buy them most (Johannes, 2026-11-29: "food, pots, stones, elixirs, flasks, scrolls,
+-- jujus"); the rest after, in Pantry's order.
+local RANK = { food = 1, basic = 2, potion = 3, protection = 4, weapon = 5, elixir = 6, flask = 7, scroll = 8, juju = 9 }
+local function Ordered()
+  local list = {}
+  for i, sec in ipairs(BF.sections) do list[#list + 1] = { sec = sec, r = RANK[sec.kind or ""] or (100 + i) } end
+  table.sort(list, function(a, b) return a.r < b.r end)
+  for i, x in ipairs(list) do list[i] = x.sec end
+  return list
+end
+local hiddenCount = 0
 local function Rows()
   local rows, d = {}, DB()
   local w = Who()
   local class, stats = w.class, w.stats
-  for _, sec in ipairs(BF.sections) do
+  local hidden = Hidden()
+  hiddenCount = 0
+  for _, sec in ipairs(Ordered()) do
     if sec.kind and sec.cats and (d.all or not NEEDS[sec.kind] or w.has(NEEDS[sec.kind])) then
       local r = B.results[sec] or {}
-      local head = { head = sec.page or sec.title }
+      local title = sec.page or sec.title
+      local head = { head = title, folded = d.collapsed[title], n = 0, short = 0 }
       local any = false
       for _, c in ipairs(sec.cats) do
         local e = r[c.key] or r[BF.STOCK_KEY[c.key] or ""]
@@ -223,9 +249,16 @@ local function Rows()
         -- Only what fits your class and spec, even when the macro exists: the NP macros sit on the shared
         -- General tab, so "you made it" said nothing about this character (Mana Oil on a warrior, Johannes 2026-11-28).
         local fits = d.all or best or Fits(c, class, stats, sec)
-        if fits and (not d.short or row.short) then
+        -- nothing found at this level: out, even when a target says you're short (Johannes, 2026-11-29: flask
+        -- targets on a level 11 character filled the list with "nothing found")
+        local found = e and e.best
+        row.hidden = hidden[c.macro]
+        if row.hidden and fits then hiddenCount = hiddenCount + 1 end
+        if fits and (found or d.empty) and (not d.short or row.short) and (d.showHidden or not row.hidden) then
           if not any then rows[#rows + 1] = head; any = true end
-          rows[#rows + 1] = row
+          head.n = head.n + 1
+          if row.short and found then head.short = head.short + 1 end
+          if not head.folded then rows[#rows + 1] = row end
         end
       end
     end
@@ -234,11 +267,100 @@ local function Rows()
 end
 
 -- ---------- the window ----------
-local W, ROW = 730, 24
-local COLS = { macro = 160, best = 215, cheap = 200, have = 60 }   -- the rest: "to buy"
+local W, ROW = 790, 24
+local COLS = { macro = 160, best = 215, cheap = 200, have = 60 }   -- the rest: "to buy" and the Buy button
 local frame, content, rowFrames, status, shortBox, ahBox, allBox = nil, nil, {}, nil, nil, nil, nil
 local autoOpened = false
+local docked = false                             -- shown inside the auction house's Best Buys tab
 local Refresh
+
+-- ---------- buying at the auction house (Johannes, 2026-11-29: "direct buy like Sugar Daddy") ----------
+-- Buy asks the auction house for the item's current listings; the row then shows what it really costs and Confirm
+-- pays it. Two clicks, so you always see the price before you pay. Stackable things (potions, food, elixirs, stones)
+-- are commodities: you get the cheapest n at once. Others are bought one listing per Confirm.
+local AH = C_AuctionHouse
+local buy                                        -- { id, n, macro, step = search|quote|pay|buying, total, ... }
+local function AHOpen() return AH and AuctionHouseFrame and AuctionHouseFrame:IsShown() end
+local function Sorts()
+  local e = Enum and Enum.AuctionHouseSortOrder
+  return { { sortOrder = e and e.Price or 0, reverseSort = false } }
+end
+local function EndBuy(msg)
+  if buy and buy.commodity and (buy.step == "quote" or buy.step == "pay") then pcall(AH.CancelCommoditiesPurchase) end
+  buy = nil
+  if msg then P(msg) end
+  if Refresh then Refresh() end
+end
+local function Expire(b, step, secs, msg)
+  C_Timer.After(secs, function() if buy == b and buy.step == step then EndBuy(msg) end end)
+end
+local function StartBuy(row)
+  if buy or not AHOpen() then return end
+  local e = row.e and row.e.best
+  if not e then return end
+  local key = AH.MakeItemKey(e.id)
+  buy = { id = e.id, key = key, n = row.short and (row.want - row.have) or 1, macro = row.c.macro, step = "search" }
+  local ok = pcall(AH.SendSearchQuery, key, Sorts(), true)
+  if not ok then return EndBuy("the auction house didn't take the search; try again in a moment.") end
+  Expire(buy, "search", 10, "no answer from the auction house; click Buy again.")
+  Refresh()
+end
+local function Pay()
+  if not (buy and buy.step == "pay") then return end
+  buy.step = "buying"
+  if buy.commodity then AH.ConfirmCommoditiesPurchase(buy.id, buy.n)
+  else AH.PlaceBid(buy.auctionID, buy.total) end
+  Expire(buy, "buying", 10, nil)
+  Refresh()
+end
+local function OnCommodityResults(itemID)
+  if not (buy and buy.step == "search" and itemID == buy.id) then return end
+  local have = AH.GetCommoditySearchResultsQuantity and AH.GetCommoditySearchResultsQuantity(itemID) or 0
+  if have == 0 then return EndBuy("there is no " .. B.Name(buy.id) .. " on the auction house right now.") end
+  buy.n = math.min(buy.n, have)
+  buy.commodity, buy.step = true, "quote"
+  AH.StartCommoditiesPurchase(buy.id, buy.n)
+  Expire(buy, "quote", 10, "no price from the auction house; click Buy again.")
+end
+local function OnItemResults(itemKey)
+  if not (buy and buy.step == "search" and itemKey and itemKey.itemID == buy.id) then return end
+  for i = 1, (AH.GetNumItemSearchResults(buy.key) or 0) do
+    local r = AH.GetItemSearchResultInfo(buy.key, i)
+    if r and r.buyoutAmount and r.buyoutAmount > 0 and not r.containsOwnerItem then
+      buy.auctionID, buy.total, buy.qty, buy.step = r.auctionID, r.buyoutAmount, r.quantity or 1, "pay"
+      Expire(buy, "pay", 30, nil)
+      return Refresh()
+    end
+  end
+  EndBuy("nobody sells " .. B.Name(buy.id) .. " with a buyout right now.")
+end
+local buyEv = CreateFrame("Frame")
+for _, e in ipairs({ "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "COMMODITY_PRICE_UPDATED",
+                     "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED",
+                     "AUCTION_HOUSE_PURCHASE_COMPLETED", "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_CLOSED" }) do
+  pcall(buyEv.RegisterEvent, buyEv, e)
+end
+buyEv:SetScript("OnEvent", function(_, e, a, b)
+  if not buy then return end
+  if e == "COMMODITY_SEARCH_RESULTS_UPDATED" then OnCommodityResults(a)
+  elseif e == "ITEM_SEARCH_RESULTS_UPDATED" then OnItemResults(a)
+  elseif e == "COMMODITY_PRICE_UPDATED" then
+    if buy.step == "quote" then
+      buy.total, buy.step = b, "pay"
+      Expire(buy, "pay", 30, nil)                  -- a price quote doesn't last: drop it if you don't confirm
+      Refresh()
+    end
+  elseif e == "COMMODITY_PRICE_UNAVAILABLE" then EndBuy("the auction house has no price for that right now.")
+  elseif e == "COMMODITY_PURCHASE_SUCCEEDED" or e == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+    if buy.step == "buying" then
+      local n = buy.commodity and buy.n or buy.qty or 1
+      buy.step = "done"
+      EndBuy("bought " .. n .. " " .. B.Name(buy.id) .. " for " .. B.Money(buy.total) .. ".")
+    end
+  elseif e == "COMMODITY_PURCHASE_FAILED" then buy.step = "done"; EndBuy("the purchase failed (sold out or the price changed).")
+  elseif e == "AUCTION_HOUSE_SHOW_ERROR" then if buy.step == "buying" then buy.step = "done"; EndBuy("the auction house refused the purchase.") end
+  elseif e == "AUCTION_HOUSE_CLOSED" then EndBuy(nil) end
+end)
 
 local function Quality(id)
   local q = select(3, GetItemInfo(id))
@@ -298,12 +420,48 @@ end
 local function RowFrame(i)
   local f = rowFrames[i]
   if f then return f end
-  f = CreateFrame("Frame", nil, content)
+  f = CreateFrame("Button", nil, content)
   f:SetSize(W - 50, ROW)
+  f:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  f.fold = f:CreateTexture(nil, "OVERLAY")            -- the [+] / [-] in front of a section title
+  f.fold:SetSize(14, 14); f.fold:SetPoint("LEFT", 2, -3)
+  f:SetScript("OnClick", function(self, button)
+    local row = self.row
+    if not row then return end
+    local d = DB()
+    if row.head then
+      if IsShiftKeyDown() then                        -- Shift-click: fold or unfold every section
+        local fold = not row.folded
+        for _, sec in ipairs(BF.sections) do if sec.kind then d.collapsed[sec.page or sec.title] = fold or nil end end
+      else
+        d.collapsed[row.head] = (not row.folded) or nil
+      end
+    elseif button == "RightButton" then
+      local h = Hidden()
+      h[row.c.macro] = (not row.hidden) or nil
+    else
+      return
+    end
+    Refresh()
+  end)
+  f:SetScript("OnEnter", function(self)
+    local row = self.row
+    if not row then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    if row.head then
+      GameTooltip:SetText(row.head, 1, 1, 1)
+      GameTooltip:AddLine((row.folded and "Click: unfold it." or "Click: fold it up.") .. " Shift-click: all sections.", nil, nil, nil, true)
+    else
+      GameTooltip:SetText(row.c.label, 1, 1, 1)
+      GameTooltip:AddLine(row.hidden and "Right-click: show this row again." or "Right-click: hide this row for this character.", nil, nil, nil, true)
+    end
+    GameTooltip:Show()
+  end)
+  f:SetScript("OnLeave", GameTooltip_Hide)
   f:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -(i - 1) * ROW)
   f.bg = f:CreateTexture(nil, "BACKGROUND"); f.bg:SetAllPoints(); f.bg:SetColorTexture(1, 1, 1, 0.04)
   f.head = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.head:SetPoint("LEFT", 2, -3)
+  f.head:SetPoint("LEFT", 20, -3)
   f.line = f:CreateTexture(nil, "ARTWORK")            -- a thin gold rule under each module, like the quest log
   f.line:SetColorTexture(1, .82, 0, .25); f.line:SetHeight(1)
   f.line:SetPoint("BOTTOMLEFT", 0, 2); f.line:SetPoint("BOTTOMRIGHT", 0, 2)
@@ -313,8 +471,21 @@ local function RowFrame(i)
   f.cheap = ItemCell(f, COLS.cheap - 6); f.cheap:SetPoint("LEFT", COLS.macro + COLS.best, 0)
   f.have = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   f.have:SetPoint("LEFT", COLS.macro + COLS.best + COLS.cheap, 0); f.have:SetWidth(COLS.have); f.have:SetJustifyH("CENTER")
+  f.buyBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.buyBtn:SetSize(66, 20); f.buyBtn:SetPoint("RIGHT", f, "RIGHT", -2, 0)
+  f.buyBtn:SetScript("OnClick", function(self)
+    local row = self:GetParent().row
+    if buy and row and buy.macro == row.c.macro then Pay() elseif row then StartBuy(row) end
+  end)
+  f.buyBtn:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText("Buy at the auction house", 1, 1, 1)
+    GameTooltip:AddLine("Buy looks up what it costs right now, Confirm pays that. Stackable items: the cheapest ones first; others one listing per Confirm.", nil, nil, nil, true)
+    GameTooltip:Show()
+  end)
+  f.buyBtn:SetScript("OnLeave", GameTooltip_Hide)
   f.buy = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  f.buy:SetPoint("LEFT", f.have, "RIGHT", 4, 0); f.buy:SetPoint("RIGHT", f, "RIGHT", -2, 0); f.buy:SetJustifyH("LEFT")
+  f.buy:SetPoint("LEFT", f.have, "RIGHT", 4, 0); f.buy:SetPoint("RIGHT", f.buyBtn, "LEFT", -4, 0); f.buy:SetJustifyH("LEFT")
   f.buy:SetWordWrap(false)
   rowFrames[i] = f
   return f
@@ -322,10 +493,19 @@ end
 
 local function ShowRow(f, row, odd)
   local isHead = row.head ~= nil
-  f.head:SetShown(isHead); f.line:SetShown(isHead)
+  f.row = row
+  f.head:SetShown(isHead); f.line:SetShown(isHead); f.fold:SetShown(isHead)
   for _, k in ipairs({ "macro", "best", "cheap", "have", "buy" }) do f[k]:SetShown(not isHead) end
+  f.buyBtn:Hide()
   f.bg:SetShown(not isHead and odd)
-  if isHead then f.head:SetText(row.head); return end
+  f:SetAlpha((not isHead and row.hidden) and 0.45 or 1)
+  if isHead then
+    f.fold:SetTexture(row.folded and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+    local more = row.folded and ("  |cff909090" .. row.n .. (row.n == 1 and " row" or " rows")
+      .. (row.short > 0 and (", |cffffb040" .. row.short .. " short|r") or "") .. "|r") or ""
+    f.head:SetText(row.head .. more)
+    return
+  end
   local c, e = row.c, row.e
   f.macro:SetText(row.alt and ("|cffffd100" .. c.label .. "|r |cff707070" .. c.macro .. "|r") or ((row.made and "|cffffffff" or "|cff909090") .. c.label .. "|r |cff707070" .. c.macro .. "|r"))
   SetItem(f.best, e and e.best)
@@ -340,27 +520,54 @@ local function ShowRow(f, row, odd)
   local price = e and e.best and e.best.price
   if n > 0 then f.buy:SetText(n .. (price and (" = " .. B.Money(n * price)) or ""))
   else f.buy:SetText("") end
+  -- the Buy button: only at the auction house, and not for what a vendor sells cheaper
+  local best = e and e.best
+  if not (AHOpen() and best and best.src ~= "vendor") then return end
+  local mine = buy and buy.macro == c.macro
+  f.buyBtn:Show()
+  if mine and buy.step == "pay" then
+    f.buyBtn:SetText("Confirm"); f.buyBtn:Enable()
+    local what = buy.commodity and buy.n or buy.qty or 1
+    f.buy:SetText("|cffffd100" .. what .. " for " .. B.Money(buy.total) .. "|r")
+  elseif mine then
+    f.buyBtn:SetText("..."); f.buyBtn:Disable()
+  else
+    f.buyBtn:SetText("Buy " .. (n > 0 and n or 1)); f.buyBtn:SetEnabled(not buy)
+  end
 end
 
 Refresh = function()
   if not (frame and frame:IsShown()) then return end
+  local w = Who()
+  if B.scanLevel and w.level ~= B.scanLevel and not B.Scanning() then   -- another level: its own best items
+    B.Scan(Refresh, w.level)
+  end
   local rows = Rows()
   local shown, total, missing = 0, 0, 0
+  local d = DB()
   for i, row in ipairs(rows) do
     local f = RowFrame(i)
     ShowRow(f, row, i % 2 == 0)
     f:Show()
     shown = i
+  end
+  -- the total counts folded sections too: folding hides rows, not what you need
+  local folded = d.collapsed
+  d.collapsed = {}
+  for _, row in ipairs(Rows()) do
     if row.short and row.e and row.e.best then
       missing = missing + 1
       if row.e.best.price then total = total + (row.want - row.have) * row.e.best.price end
     end
   end
+  d.collapsed = folded
   for i = shown + 1, #rowFrames do rowFrames[i]:Hide() end
   content:SetHeight(math.max(1, shown * ROW))
   if frame.scroll.UpdateScrollChildRect then frame.scroll:UpdateScrollChildRect() end
   local src = Auctionator and "Prices from Auctionator and the vendors you've visited." or "|cffff8040Vendor prices only: install Auctionator for auction house prices.|r"
-  local w = Who()
+  if frame.hiddenBox then
+    frame.hiddenBox.label:SetText("Show hidden rows" .. (hiddenCount > 0 and (" (" .. hiddenCount .. ")") or ""))
+  end
   local who = w.me and ("Level " .. UnitLevel("player") .. ".")
     or ("For " .. ClassColored(w.class, w.rec.name or "?") .. ", level " .. (w.rec.level or "?") .. ", bags as of " .. Ago(w.rec.seen) .. ".")
   status:SetText(who .. "  " .. src)
@@ -375,7 +582,7 @@ Refresh = function()
 end
 B.Refresh = Refresh
 
-local function Rescan() B.Scan(Refresh); Refresh() end
+local function Rescan() B.Scan(Refresh, Who().level); Refresh() end
 
 local function SavePos()
   if autoOpened then return end                  -- next to the auction house: don't keep that spot
@@ -489,8 +696,8 @@ local function Build()
   f:SetClampedToScreen(true)
   f:SetMovable(true); f:EnableMouse(true)
   f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", function(self) self:StartMoving() end)
-  f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); autoOpened = false; SavePos() end)
+  f:SetScript("OnDragStart", function(self) if not docked then self:StartMoving() end end)
+  f:SetScript("OnDragStop", function(self) if docked then return end self:StopMovingOrSizing(); autoOpened = false; SavePos() end)
   tinsert(UISpecialFrames, "NeutzeBestBuysFrame")   -- Escape closes it
   f:Hide()
 
@@ -524,7 +731,8 @@ local function Build()
   status:SetPoint("TOPLEFT", left, -32); status:SetPoint("RIGHT", f.who, "LEFT", -8, 0)
   status:SetJustifyH("LEFT"); status:SetWordWrap(false)
   shortBox = Check(f, "Only what I'm short of", function() return DB().short end, function(v) DB().short = v; Refresh() end)
-  ahBox = Check(f, "Open with the auction house", function() return DB().withAH end, function(v) DB().withAH = v end)
+  -- "Open with the auction house" and "Show what doesn't fit my class" moved to the Best Buys options page.
+  ahBox = Check(f, "Rows with nothing found", function() return DB().empty end, function(v) DB().empty = v; Refresh() end)
 
   -- the list, in the inset
   local list = inset or f
@@ -534,8 +742,9 @@ local function Build()
     shortBox:SetPoint("TOPLEFT", status, "BOTTOMLEFT", -4, -4)
   end
   ahBox:SetPoint("LEFT", shortBox.label, "RIGHT", 16, 0)
-  allBox = Check(f, "Show what doesn't fit my class", function() return DB().all end, function(v) DB().all = v; Refresh() end)
+  allBox = Check(f, "Show hidden rows", function() return DB().showHidden end, function(v) DB().showHidden = v; Refresh() end)
   allBox:SetPoint("LEFT", ahBox.label, "RIGHT", 16, 0)
+  f.hiddenBox = allBox
 
   local head = CreateFrame("Frame", nil, list)
   if inset then head:SetPoint("TOPLEFT", inset, "TOPLEFT", 6, -6)
@@ -586,13 +795,13 @@ local function Build()
   f.total:SetJustifyH("LEFT")
 
   f:SetScript("OnShow", function()
-    if PlaySound and SOUNDKIT then pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_OPEN) end
+    if PlaySound and SOUNDKIT and not docked then pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_OPEN) end
     pcall(Record)
-    shortBox:SetChecked(DB().short); ahBox:SetChecked(DB().withAH); allBox:SetChecked(DB().all)
+    shortBox:SetChecked(DB().short); ahBox:SetChecked(DB().empty); allBox:SetChecked(DB().showHidden)
     if not B.LastScan() then Rescan() else Refresh() end
   end)
   f:SetScript("OnHide", function()
-    if PlaySound and SOUNDKIT then pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_CLOSE) end
+    if PlaySound and SOUNDKIT and not docked then pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_CLOSE) end
     autoOpened = false
   end)
 end
@@ -603,7 +812,79 @@ function B.Show()
   frame:Show()
 end
 function B.Toggle()
+  if docked then P("Best Buys is open in the auction house, on its Best Buys tab."); return end
   if frame and frame:IsShown() then frame:Hide() else autoOpened = false; B.Show() end
+end
+
+-- ---------- a tab in the auction house (Johannes, 2026-11-29: "a tab like Sugar Daddy") ----------
+-- Made with LibAHTab, the tab library Auctionator and Sugar Daddy load. The window moves into the tab while the tab
+-- is open and goes back to being its own window when you leave it. Without the library it opens beside the AH.
+local TAB_ID = "NeutzeBestBuys"
+local tabPanel
+local function TabLib() return LibStub and LibStub("LibAHTab-1-0", true) end
+local function Chrome(show)
+  for _, k in ipairs({ "NineSlice", "PortraitContainer", "portrait", "CloseButton", "TitleContainer", "TitleBg", "Bg",
+                       "TopTileStreaks", "TitleText" }) do
+    local r = frame[k]
+    if r and r.SetShown then r:SetShown(show) end
+  end
+end
+local function SetEscape(on)
+  for i = #UISpecialFrames, 1, -1 do if UISpecialFrames[i] == "NeutzeBestBuysFrame" then table.remove(UISpecialFrames, i) end end
+  if on then tinsert(UISpecialFrames, "NeutzeBestBuysFrame") end
+end
+local function Dock()
+  if not frame then Build() end
+  docked, autoOpened = true, false
+  frame:Hide()
+  frame:SetParent(tabPanel)
+  frame:ClearAllPoints(); frame:SetAllPoints(tabPanel)
+  frame:SetFrameStrata(tabPanel:GetFrameStrata())
+  Chrome(false); SetEscape(false)
+  frame:Show()
+end
+local function Undock()
+  if not (frame and docked) then return end
+  frame:Hide()
+  docked = false
+  frame:SetParent(UIParent)
+  frame:SetFrameStrata("HIGH")
+  frame:SetSize(W, 500)
+  Chrome(true); SetEscape(true)
+  PlaceSaved()
+end
+-- Best Buys sits right before Sugar Daddy's tab (Johannes, 2026-11-29). LibAHTab lines its tabs up in the order
+-- they were made, each anchored to the one before, so ours moves in that list and the row is anchored again.
+local function PlaceTab()
+  local lib = TabLib()
+  local st = lib and lib.internalState
+  if not (st and st.Tabs and lib:DoesIDExist(TAB_ID) and lib:DoesIDExist("SugarDaddy")) then return end
+  local tabs, mine, sd = st.Tabs, lib:GetButton(TAB_ID), lib:GetButton("SugarDaddy")
+  local mi, si
+  for i, t in ipairs(tabs) do if t == mine then mi = i elseif t == sd then si = i end end
+  if not (mi and si) or mi == si - 1 then return end
+  local gap = 0
+  if tabs[2] then local _, _, _, x = tabs[2]:GetPoint(1); gap = x or 0 end
+  local _, _, _, x1, y1 = tabs[1]:GetPoint(1)
+  table.remove(tabs, mi)
+  for i, t in ipairs(tabs) do if t == sd then table.insert(tabs, i, mine); break end end
+  for i, t in ipairs(tabs) do
+    t:ClearAllPoints()
+    if i == 1 then t:SetPoint("TOPLEFT", st.rootFrame, "TOPLEFT", x1 or 0, y1 or 0)
+    else t:SetPoint("TOPLEFT", tabs[i - 1], "TOPRIGHT", gap, 0) end
+  end
+end
+local function MakeTab()
+  if tabPanel then return true end
+  local lib = TabLib()
+  if not (lib and AuctionHouseFrame) then return false end
+  local p = CreateFrame("Frame", "NeutzeBestBuysAHTab", AuctionHouseFrame)
+  p:SetPoint("TOPLEFT", 4, -28); p:SetPoint("BOTTOMRIGHT", -4, 27)
+  if not pcall(lib.CreateTab, lib, TAB_ID, p, "Best Buys", "Neutze's Best Buys") then return false end
+  p:SetScript("OnShow", Dock)
+  p:SetScript("OnHide", Undock)
+  tabPanel = p
+  return true
 end
 
 -- ---------- next to the auction house ----------
@@ -691,12 +972,14 @@ local function SetupLaunchers()
   end
 end
 
--- The Best Buys options page shows these two boxes too.
+-- The Best Buys options page shows these boxes; the window keeps only the ones that change what you see.
 function B.OptionBoxes(p, anchor)
   local m = Check(p, "Minimap button", function() return AccountDB().shown end, SetMinimapShown)
   m:SetPoint("LEFT", anchor, "RIGHT", 12, 0)
   local a = Check(p, "Open with the auction house", function() return DB().withAH end, function(v) DB().withAH = v end)
   a:SetPoint("LEFT", m.label, "RIGHT", 10, 0)
+  local all = Check(p, "Show what doesn't fit my class", function() return DB().all end, function(v) DB().all = v; Refresh() end)
+  all:SetPoint("LEFT", a.label, "RIGHT", 10, 0)
 end
 
 -- ---------- events ----------
@@ -719,7 +1002,19 @@ end
 ev:SetScript("OnEvent", function(_, e)
   if e == "PLAYER_LOGIN" or e == "BAG_UPDATE_DELAYED" then RecordSoon() end
   if e == "PLAYER_LOGIN" then SetupLaunchers()
-  elseif e == "AUCTION_HOUSE_SHOW" then C_Timer.After(0.1, OpenWithAH)
-  elseif e == "AUCTION_HOUSE_CLOSED" then if frame and autoOpened then frame:Hide() end
+  elseif e == "AUCTION_HOUSE_SHOW" then
+    C_Timer.After(0.1, function()
+      if pcall(MakeTab) and tabPanel then
+        pcall(PlaceTab); C_Timer.After(1, function() pcall(PlaceTab) end)   -- Sugar Daddy may make its tab later
+        if frame and frame:IsShown() and not docked then frame:Hide() end   -- the tab takes over from the window
+        if DB().withAH and BF.HasPantry() then
+          pcall(TabLib().SetSelected, TabLib(), TAB_ID)
+          C_Timer.After(2, function() if docked then Rescan() end end)   -- Auctionator has fresh prices by then
+        end
+      else
+        OpenWithAH()
+      end
+    end)
+  elseif e == "AUCTION_HOUSE_CLOSED" then if frame and autoOpened then frame:Hide() end; Undock()
   else Soon() end
 end)

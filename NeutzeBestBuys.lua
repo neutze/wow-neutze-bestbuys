@@ -64,11 +64,18 @@ local function Candidates()
   return ids
 end
 
+-- The level counts for the character you shop for (B.level, set by the window), else yours. An item that names no
+-- required level is judged by its item level: a consumable's item level sits about 10 above the level it is meant
+-- for, so an item more than 10 levels above you is not for you yet (Johannes, 2026-11-29: "most stuff is only max
+-- level" on his level 10 and 11 characters).
 local function LevelOK(id, text)
-  local min = select(5, GetItemInfo(id))
-  if min and min > UnitLevel("player") then return false end
+  local level = B.level or UnitLevel("player")
+  local _, _, _, ilvl, min = GetItemInfo(id)
+  if min and min > 1 then return min <= level end
   local req = tonumber((text or ""):match("requires level (%d+)"))
-  return not req or req <= UnitLevel("player")
+  if req then return req <= level end
+  if min == 1 then return true end
+  return not (ilvl and ilvl > level + 10)
 end
 
 -- results[sec][cat.key] = { best = {id, v, price, src}, cheap = {id, v, price, src} }
@@ -86,10 +93,12 @@ local function Consider(sec, key, id, v)
 end
 
 local onDone = {}
-function B.Scan(done)
+function B.Scan(done, level)
   if done then onDone[#onDone + 1] = done end
   if scanning then return end
   scanning = true
+  B.level = level
+  B.scanLevel = level or UnitLevel("player")
   wipe(results)
   local ids, i, retry = Candidates(), 0, {}
   local tries = 0
