@@ -7,7 +7,7 @@ local BF = NeutzePantry
 local B = BF and BF.BestBuys
 if not B then return end                         -- Best Buys stayed off (old Core or old folder)
 local API = BF.API
-local P = BF.Print
+local P = BF.Printer("Neutze's Best Buys")
 local GetItemInfo = API.GetItemInfo
 local GetItemIcon = GetItemIcon or (C_Item and C_Item.GetItemIconByID) or function() return 134400 end
 
@@ -15,7 +15,7 @@ local function DB()
   NeutzePantryCharDB = NeutzePantryCharDB or {}
   local d = NeutzePantryCharDB.bestbuys or {}
   NeutzePantryCharDB.bestbuys = d
-  if d.withAH == nil then d.withAH = true end    -- open next to the auction house
+  if d.withAH == nil then d.withAH = false end   -- open next to the auction house (off: it would take over the AH tab)
   if d.short == nil then d.short = false end     -- only rows you are short of
   if d.all == nil then d.all = false end         -- also rows that don't fit your class and spec
   if d.empty == nil then d.empty = false end     -- also rows with nothing found at your level
