@@ -7,7 +7,7 @@
 local BF = NeutzePantry
 if not BF or not BF.Needs or not BF.Needs("Neutze's Best Buys", 2) or BF.Replaces("Neutze's Best Buys", "NeutzePantry_BestBuys") then return end
 local GetItemInfo = BF.API.GetItemInfo
-local P = BF.Print
+local P = BF.Printer("Neutze's Best Buys")
 local B = {}
 BF.BestBuys = B
 
@@ -221,7 +221,15 @@ SEC.custom = function(p, h)
     if extra ~= 0 and p.GetHeight and p.SetHeight then p:SetHeight(p:GetHeight() + extra) end
   end
   btn:SetScript("OnClick", function() body:SetText("Looking at prices..."); B.Scan(show) end)
-  if lastScan then show() else body:SetText("Looking at prices..."); B.Scan(show) end
+  -- Pages are built at login: the price scan waits until this page is first shown (review, 2026-11-30).
+  if lastScan then show()
+  else
+    body:SetText("Click Rescan to look at prices.")
+    local scanned = false
+    if p.HookScript then p:HookScript("OnShow", function()
+      if not scanned and not lastScan then scanned = true; body:SetText("Looking at prices..."); B.Scan(show) end
+    end) end
+  end
   local lines = #B.Lines()
   SEC.height = 60 + 30 + math.max(1, lines) * 13
   return body

@@ -1,6 +1,9 @@
 # Changelog
 
 ## v0.1.0 — 2026-11-30
+- Does not open with the auction house unless you switch that on.
+- The price scan waits until you open its options page, instead of running at every login.
+- For WoW Forever only: the TOC lists Interface 16001 (Classic Era's 11509 is gone).
 - Shows below the one **Neutze's** options entry.
 - Every Neutze add-on now sits in one group and one category (**Neutze's**) in the AddOns list.
 - First release as its own add-on (before, part of the Neutze's Pantry download).
