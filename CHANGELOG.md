@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- New: **To Auctionator** button in the shopping window (and `/np best ah`): the best item of every row you're short of, with how many you need, becomes Auctionator's shopping list "Neutze's Best Buys". Shown only with Auctionator installed. Needs Neutze's Core from the same download.
+
 ## v0.1.1 — 2026-12-01
 - Fixed: code comments cleaned up; nothing changes in the game.
 

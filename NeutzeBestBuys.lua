@@ -179,6 +179,7 @@ end
 
 -- /np best opens the window (NeutzeBestBuys_Window.lua); /np best print writes the list to chat.
 BF.commands.best = function(rest)
+  if (rest or ""):find("^%s*ah") then if B.ToAuctionator then B.Scan(B.ToAuctionator) end; return end
   if B.Toggle and not (rest or ""):find("print") then B.Toggle(); return end
   P("looking at prices..."); B.Scan(PrintAll)
 end
@@ -202,7 +203,7 @@ SEC.custom = function(p, h)
   intro:SetWidth(BF.CONTENT_W()); intro:SetJustifyH("LEFT")
   intro:SetText("The best item you can use at your level for each Pantry macro, and the cheapest one. Prices come from "
     .. (Auctionator and "Auctionator (scan the auction house to refresh them)" or "|cffff8040vendors only (install Auctionator for auction house prices)|r")
-    .. " and from the vendors you've visited. /np best opens the shopping window, /np best print writes the list to chat.")
+    .. " and from the vendors you've visited. /np best opens the shopping window, /np best print writes the list to chat, /np best ah makes Auctionator's shopping list of what you're short of.")
   local btn = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
   btn:SetSize(120, 22); btn:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -8); btn:SetText("Rescan")
   local open = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
