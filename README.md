@@ -1,6 +1,12 @@
 # Neutze's Best Buys
 
-The best and the cheapest consumable you can use at your level, for every Neutze's Pantry macro, priced from Auctionator (auction house) and the vendors you've visited. Needs Neutze's Core. /np best opens the shopping window.
+The best and the cheapest consumable you can use at your level, for every Neutze's Pantry macro, priced from Auctionator (auction house) and the vendors you've visited. Needs Neutze's Core.
+
+- The shopping window opens with `/np best`, from its minimap button (a switch, off by default; also on any LibDataBroker display) and, if you switch it on, with the auction house, where it sits in its own tab. At the auction house each row has a Buy button, except for what a vendor sells cheaper. `/np best print` writes the list to chat.
+- Click an item to search for it at the auction house (Auctionator when it's there); Shift-click puts its link in chat.
+- It lists only what fits your class and spec (a switch shows the rest too). Click a section title to fold it; right-click a row to hide it for that character.
+- Shop for another of your characters and one of its specs, for example your hunter while you play your warrior.
+- Without Auctionator it uses vendor prices and your bags only.
 
 Needs **Neutze's Core** ([wow-neutze-core](https://github.com/neutze/wow-neutze-core)).
 
