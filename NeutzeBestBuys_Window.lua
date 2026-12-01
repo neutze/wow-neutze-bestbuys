@@ -806,8 +806,24 @@ local function Build()
   local rescan = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   rescan:SetSize(100, 22); rescan:SetPoint("RIGHT", all, "LEFT", -2, 0); rescan:SetText(L["Rescan"])
   rescan:SetScript("OnClick", Rescan)
+  -- To Auctionator (only with Auctionator installed): what you're short of becomes its "Neutze's Best Buys"
+  -- shopping list. Nothing happens until you click it.
+  local left = rescan
+  if BF.AuctionatorList and Auctionator then
+    local toAH = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    toAH:SetSize(130, 22); toAH:SetPoint("RIGHT", rescan, "LEFT", -2, 0); toAH:SetText(L["To Auctionator"])
+    toAH:SetScript("OnClick", function() B.ToAuctionator() end)
+    toAH:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:AddLine(L["To Auctionator"])
+      GameTooltip:AddLine(L["Makes Auctionator's shopping list \"Neutze's Best Buys\" from the best item of every row you're short of, with how many you need."], 1, 1, 1, true)
+      GameTooltip:Show()
+    end)
+    toAH:SetScript("OnLeave", GameTooltip_Hide)
+    left = toAH
+  end
   f.total = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.total:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 9); f.total:SetPoint("RIGHT", rescan, "LEFT", -8, 0)
+  f.total:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 9); f.total:SetPoint("RIGHT", left, "LEFT", -8, 0)
   f.total:SetJustifyH("LEFT")
 
   f:SetScript("OnShow", function()
@@ -820,6 +836,26 @@ local function Build()
     if PlaySound and SOUNDKIT and not docked then pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_CLOSE) end
     autoOpened = false
   end)
+end
+
+-- Every row you're short of (what the window shows, folded sections too) as an Auctionator shopping list.
+function B.ToAuctionator()
+  if not BF.AuctionatorList then P(L["needs a newer Neutze's Core."]); return end
+  local items, seen = {}, {}
+  local d = DB()
+  local folded = d.collapsed
+  d.collapsed = {}
+  for _, row in ipairs(Rows()) do
+    local e = row.short and row.e and row.e.best
+    if e and e.src ~= "vendor" and not seen[e.id] then
+      seen[e.id] = true
+      items[#items + 1] = { id = e.id, qty = (row.want or 1) - (row.have or 0) }
+    end
+  end
+  d.collapsed = folded
+  local n, why, code = BF.AuctionatorList("Neutze's Best Buys", items)
+  if n then P((n == 1 and L["Auctionator list \"Neutze's Best Buys\" made (%d item)."] or L["Auctionator list \"Neutze's Best Buys\" made (%d items)."]):format(n))
+  else P((code == "empty" or why == "nothing to buy.") and L["nothing to put on the list: you're short of nothing the auction house sells."] or why) end
 end
 
 function B.Show()

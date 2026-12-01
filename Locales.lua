@@ -22,8 +22,7 @@ if locale == "deDE" then
   L["Best Buys: what to buy at your level"] = "Beste Käufe: was du auf deiner Stufe kaufen solltest"
   L["Install Neutze's Pantry: Best Buys lists the best items for its macros."] =
     "Installiere Neutze's Pantry: Beste Käufe listet die besten Gegenstände für seine Makros."
-  L["The best item you can use at your level for each Pantry macro, and the cheapest one. Prices come from %s and from the vendors you've visited. /np best opens the shopping window, /np best print writes the list to chat."] =
-    "Der beste Gegenstand, den du auf deiner Stufe benutzen kannst, für jedes Pantry-Makro, und der billigste. Die Preise kommen von %s und von den Händlern, die du besucht hast. /np best öffnet das Einkaufsfenster, /np best print schreibt die Liste in den Chat."
+  L["The best item you can use at your level for each Pantry macro, and the cheapest one. Prices come from %s and from the vendors you've visited. /np best opens the shopping window, /np best print writes the list to chat, /np best ah makes Auctionator's shopping list of what you're short of."] = "Der beste Gegenstand, den du auf deiner Stufe für jedes Pantry-Makro benutzen kannst, und der billigste. Preise kommen von %s und von den Händlern, die du besucht hast. /np best öffnet das Einkaufsfenster, /np best print schreibt die Liste in den Chat, /np best ah macht aus dem, was dir fehlt, die Einkaufsliste von Auctionator."
   L["Auctionator (scan the auction house to refresh them)"] = "Auctionator (lies das Auktionshaus neu ein, um sie zu aktualisieren)"
   L["vendors only (install Auctionator for auction house prices)"] = "nur Händlern (installiere Auctionator für Auktionshauspreise)"
   L["Rescan"] = "Neu einlesen"
@@ -97,4 +96,10 @@ if locale == "deDE" then
   L["Minimap button"] = "Minikartenknopf"
   L["Open with the auction house"] = "Mit dem Auktionshaus öffnen"
   L["Show what doesn't fit my class"] = "Zeigen, was nicht zu meiner Klasse passt"
+  L["To Auctionator"] = "An Auctionator"
+  L["Makes Auctionator's shopping list \"Neutze's Best Buys\" from the best item of every row you're short of, with how many you need."] = "Macht aus dem besten Gegenstand jeder Zeile, von der dir etwas fehlt, die Auctionator-Einkaufsliste \"Neutze's Best Buys\", mit der Menge, die du brauchst."
+  L["needs a newer Neutze's Core."] = "braucht ein neueres Neutze's Core."
+  L["Auctionator list \"Neutze's Best Buys\" made (%d item)."] = "Auctionator-Liste \"Neutze's Best Buys\" erstellt (%d Gegenstand)."
+  L["Auctionator list \"Neutze's Best Buys\" made (%d items)."] = "Auctionator-Liste \"Neutze's Best Buys\" erstellt (%d Gegenstände)."
+  L["nothing to put on the list: you're short of nothing the auction house sells."] = "nichts für die Liste: dir fehlt nichts, was das Auktionshaus verkauft."
 end
