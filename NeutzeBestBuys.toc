@@ -2,7 +2,7 @@
 ## Title: Neutze's Best Buys
 ## Notes: The best and the cheapest consumable you can use at your level, for every Neutze's Pantry macro, priced from Auctionator (auction house) and the vendors you've visited. Needs Neutze's Core. /np best opens the shopping window.
 ## Author: neutze
-## Version: 0.1.1
+## Version: 0.2.0
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
 ## Category: Neutze's
 ## Group: NeutzePantry
@@ -12,5 +12,6 @@
 ## X-Website: https://github.com/neutze/wow-neutze-bestbuys
 ## X-License: MIT
 
+Locales.lua
 NeutzeBestBuys.lua
 NeutzeBestBuys_Window.lua

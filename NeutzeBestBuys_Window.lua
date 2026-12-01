@@ -8,6 +8,8 @@ local B = BF and BF.BestBuys
 if not B then return end                         -- Best Buys stayed off (old Core or old folder)
 local API = BF.API
 local P = BF.Printer("Neutze's Best Buys")
+local _, ns = ...
+local L = ns.L
 local GetItemInfo = API.GetItemInfo
 local GetItemIcon = GetItemIcon or (C_Item and C_Item.GetItemIconByID) or function() return 134400 end
 
@@ -38,7 +40,7 @@ local function AHFrame()
 end
 local function Search(names)
   if #names == 0 then return end
-  if not AHFrame() then P("open the auction house to search for " .. table.concat(names, ", ") .. "."); return end
+  if not AHFrame() then P(L["open the auction house to search for %s."]:format(table.concat(names, ", "))); return end
   local api = Auctionator and Auctionator.API and Auctionator.API.v1
   if api and api.MultiSearchExact and pcall(api.MultiSearchExact, "Neutze's Best Buys", names) then return end
   local name = names[1]
@@ -90,16 +92,31 @@ local function Fits(c, class, stats, sec)
   return true
 end
 
--- Engineering: explosives only show for engineers.
+-- Engineering: explosives only show for engineers. A profession is known by its skill line (or its spell's name in
+-- the game's language), not by its English name.
+local PROF = { Engineering = { skill = 202, spell = 4036 }, Alchemy = { skill = 171, spell = 2259 } }
+local function LocalProf(name)
+  local p = PROF[name]
+  if not p then return nil end
+  if p.local_ == nil then
+    local ok, n = pcall(API.GetSpellInfo, p.spell)
+    p.local_ = ok and type(n) == "string" and n or false
+  end
+  return p.local_ or nil
+end
 local function HasProfession(name)
   if GetProfessions and GetProfessionInfo then
     for _, i in ipairs({ GetProfessions() }) do
-      if i and GetProfessionInfo(i) == name then return true end
+      if i then
+        local n, _, _, _, _, _, line = GetProfessionInfo(i)
+        if n == name or (PROF[name] and (line == PROF[name].skill or n == LocalProf(name))) then return true end
+      end
     end
   end
   if GetNumSkillLines and GetSkillLineInfo then
     for i = 1, GetNumSkillLines() do
-      if GetSkillLineInfo(i) == name then return true end
+      local n = GetSkillLineInfo(i)
+      if n == name or (n and n == LocalProf(name)) then return true end
     end
   end
   return false
@@ -204,8 +221,8 @@ local function ClassColored(class, text)
 end
 local function Ago(t)
   local s = math.max(0, time() - (t or time()))
-  if s < 3600 then return "just now" elseif s < 86400 then return math.floor(s / 3600) .. " h ago" end
-  return math.floor(s / 86400) .. " days ago"
+  if s < 3600 then return L["just now"] elseif s < 86400 then return L["%d h ago"]:format(math.floor(s / 3600)) end
+  return L["%d days ago"]:format(math.floor(s / 86400))
 end
 
 -- Less on screen: rows with nothing found at your level stay out,
@@ -300,8 +317,8 @@ local function StartBuy(row)
   local key = AH.MakeItemKey(e.id)
   buy = { id = e.id, key = key, n = row.short and (row.want - row.have) or 1, macro = row.c.macro, step = "search" }
   local ok = pcall(AH.SendSearchQuery, key, Sorts(), true)
-  if not ok then return EndBuy("the auction house didn't take the search; try again in a moment.") end
-  Expire(buy, "search", 10, "no answer from the auction house; click Buy again.")
+  if not ok then return EndBuy(L["the auction house didn't take the search; try again in a moment."]) end
+  Expire(buy, "search", 10, L["no answer from the auction house; click Buy again."])
   Refresh()
 end
 local function Pay()
@@ -315,11 +332,11 @@ end
 local function OnCommodityResults(itemID)
   if not (buy and buy.step == "search" and itemID == buy.id) then return end
   local have = AH.GetCommoditySearchResultsQuantity and AH.GetCommoditySearchResultsQuantity(itemID) or 0
-  if have == 0 then return EndBuy("there is no " .. B.Name(buy.id) .. " on the auction house right now.") end
+  if have == 0 then return EndBuy(L["there is no %s on the auction house right now."]:format(B.Name(buy.id))) end
   buy.n = math.min(buy.n, have)
   buy.commodity, buy.step = true, "quote"
   AH.StartCommoditiesPurchase(buy.id, buy.n)
-  Expire(buy, "quote", 10, "no price from the auction house; click Buy again.")
+  Expire(buy, "quote", 10, L["no price from the auction house; click Buy again."])
 end
 local function OnItemResults(itemKey)
   if not (buy and buy.step == "search" and itemKey and itemKey.itemID == buy.id) then return end
@@ -331,7 +348,7 @@ local function OnItemResults(itemKey)
       return Refresh()
     end
   end
-  EndBuy("nobody sells " .. B.Name(buy.id) .. " with a buyout right now.")
+  EndBuy(L["nobody sells %s with a buyout right now."]:format(B.Name(buy.id)))
 end
 local buyEv = CreateFrame("Frame")
 for _, e in ipairs({ "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "COMMODITY_PRICE_UPDATED",
@@ -349,15 +366,15 @@ buyEv:SetScript("OnEvent", function(_, e, a, b)
       Expire(buy, "pay", 30, nil)                  -- a price quote doesn't last: drop it if you don't confirm
       Refresh()
     end
-  elseif e == "COMMODITY_PRICE_UNAVAILABLE" then EndBuy("the auction house has no price for that right now.")
+  elseif e == "COMMODITY_PRICE_UNAVAILABLE" then EndBuy(L["the auction house has no price for that right now."])
   elseif e == "COMMODITY_PURCHASE_SUCCEEDED" or e == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
     if buy.step == "buying" then
       local n = buy.commodity and buy.n or buy.qty or 1
       buy.step = "done"
-      EndBuy("bought " .. n .. " " .. B.Name(buy.id) .. " for " .. B.Money(buy.total) .. ".")
+      EndBuy(L["bought %d %s for %s."]:format(n, B.Name(buy.id), B.Money(buy.total)))
     end
-  elseif e == "COMMODITY_PURCHASE_FAILED" then buy.step = "done"; EndBuy("the purchase failed (sold out or the price changed).")
-  elseif e == "AUCTION_HOUSE_SHOW_ERROR" then if buy.step == "buying" then buy.step = "done"; EndBuy("the auction house refused the purchase.") end
+  elseif e == "COMMODITY_PURCHASE_FAILED" then buy.step = "done"; EndBuy(L["the purchase failed (sold out or the price changed)."])
+  elseif e == "AUCTION_HOUSE_SHOW_ERROR" then if buy.step == "buying" then buy.step = "done"; EndBuy(L["the auction house refused the purchase."]) end
   elseif e == "AUCTION_HOUSE_CLOSED" then EndBuy(nil) end
 end)
 
@@ -386,8 +403,8 @@ local function ItemCell(parent, width)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     if GameTooltip.SetItemByID then GameTooltip:SetItemByID(self.id) else GameTooltip:SetHyperlink("item:" .. self.id) end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Price: " .. B.Money(self.price) .. (self.src and (" (" .. self.src .. ")") or ""), 1, 1, 1)
-    GameTooltip:AddLine("Click: search it at the auction house. Shift-click: link it in chat.", .7, .7, .7, true)
+    GameTooltip:AddLine(L["Price: %s"]:format(B.Money(self.price)) .. (self.src and (" (" .. L[self.src] .. ")") or ""), 1, 1, 1)
+    GameTooltip:AddLine(L["Click: search it at the auction house. Shift-click: link it in chat."], .7, .7, .7, true)
     GameTooltip:Show()
   end)
   b:SetScript("OnLeave", GameTooltip_Hide)
@@ -405,14 +422,14 @@ end
 
 local function SetItem(cell, e)
   cell.id, cell.price, cell.src = e and e.id, e and e.price, e and e.src
-  if not e then cell.icon:SetTexture(nil); cell.border:Hide(); cell.text:SetText("|cff808080nothing found|r"); cell:EnableMouse(false); return end
+  if not e then cell.icon:SetTexture(nil); cell.border:Hide(); cell.text:SetText("|cff808080" .. L["nothing found"] .. "|r"); cell:EnableMouse(false); return end
   cell:EnableMouse(true)
   cell.icon:SetTexture(GetItemIcon(e.id) or 134400)
   local q = select(3, GetItemInfo(e.id))
   local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
   if qc and q >= 2 then cell.border:SetVertexColor(qc.r, qc.g, qc.b); cell.border:Show() else cell.border:Hide() end
-  local price = e.price and B.Money(e.price) or "|cff808080no price|r"
-  local src = e.src == "vendor" and " |cff80c0ffvendor|r" or ""
+  local price = e.price and B.Money(e.price) or ("|cff808080" .. L["no price"] .. "|r")
+  local src = e.src == "vendor" and (" |cff80c0ff" .. L["vendor"] .. "|r") or ""
   cell.text:SetText(Quality(e.id) .. B.Name(e.id) .. "|r  " .. price .. src)
 end
 
@@ -449,10 +466,10 @@ local function RowFrame(i)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     if row.head then
       GameTooltip:SetText(row.head, 1, 1, 1)
-      GameTooltip:AddLine((row.folded and "Click: unfold it." or "Click: fold it up.") .. " Shift-click: all sections.", nil, nil, nil, true)
+      GameTooltip:AddLine((row.folded and L["Click: unfold it."] or L["Click: fold it up."]) .. " " .. L["Shift-click: all sections."], nil, nil, nil, true)
     else
       GameTooltip:SetText(row.c.label, 1, 1, 1)
-      GameTooltip:AddLine(row.hidden and "Right-click: show this row again." or "Right-click: hide this row for this character.", nil, nil, nil, true)
+      GameTooltip:AddLine(row.hidden and L["Right-click: show this row again."] or L["Right-click: hide this row for this character."], nil, nil, nil, true)
     end
     GameTooltip:Show()
   end)
@@ -478,8 +495,8 @@ local function RowFrame(i)
   end)
   f.buyBtn:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:SetText("Buy at the auction house", 1, 1, 1)
-    GameTooltip:AddLine("Buy looks up what it costs right now, Confirm pays that. Stackable items: the cheapest ones first; others one listing per Confirm.", nil, nil, nil, true)
+    GameTooltip:SetText(L["Buy at the auction house"], 1, 1, 1)
+    GameTooltip:AddLine(L["Buy looks up what it costs right now, Confirm pays that. Stackable items: the cheapest ones first; others one listing per Confirm."], nil, nil, nil, true)
     GameTooltip:Show()
   end)
   f.buyBtn:SetScript("OnLeave", GameTooltip_Hide)
@@ -500,8 +517,8 @@ local function ShowRow(f, row, odd)
   f:SetAlpha((not isHead and row.hidden) and 0.45 or 1)
   if isHead then
     f.fold:SetTexture(row.folded and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
-    local more = row.folded and ("  |cff909090" .. row.n .. (row.n == 1 and " row" or " rows")
-      .. (row.short > 0 and (", |cffffb040" .. row.short .. " short|r") or "") .. "|r") or ""
+    local more = row.folded and ("  |cff909090" .. (row.n == 1 and L["%d row"] or L["%d rows"]):format(row.n)
+      .. (row.short > 0 and (", |cffffb040" .. L["%d short"]:format(row.short) .. "|r") or "") .. "|r") or ""
     f.head:SetText(row.head .. more)
     return
   end
@@ -509,7 +526,7 @@ local function ShowRow(f, row, odd)
   f.macro:SetText(row.alt and ("|cffffd100" .. c.label .. "|r |cff707070" .. c.macro .. "|r") or ((row.made and "|cffffffff" or "|cff909090") .. c.label .. "|r |cff707070" .. c.macro .. "|r"))
   SetItem(f.best, e and e.best)
   SetItem(f.cheap, e and e.cheap and e.best and e.cheap.id ~= e.best.id and e.cheap or nil)
-  if e and e.best and not (e.cheap and e.cheap.id ~= e.best.id) then f.cheap.text:SetText("|cff808080same|r") end
+  if e and e.best and not (e.cheap and e.cheap.id ~= e.best.id) then f.cheap.text:SetText("|cff808080" .. L["same"] .. "|r") end
   if row.want > 0 then
     f.have:SetText((row.short and (row.have == 0 and "|cffff4040" or "|cffffb040") or "|cff40ff40") .. row.have .. " / " .. row.want .. "|r")
   else
@@ -525,13 +542,13 @@ local function ShowRow(f, row, odd)
   local mine = buy and buy.macro == c.macro
   f.buyBtn:Show()
   if mine and buy.step == "pay" then
-    f.buyBtn:SetText("Confirm"); f.buyBtn:Enable()
+    f.buyBtn:SetText(L["Confirm"]); f.buyBtn:Enable()
     local what = buy.commodity and buy.n or buy.qty or 1
-    f.buy:SetText("|cffffd100" .. what .. " for " .. B.Money(buy.total) .. "|r")
+    f.buy:SetText("|cffffd100" .. L["%d for %s"]:format(what, B.Money(buy.total)) .. "|r")
   elseif mine then
     f.buyBtn:SetText("..."); f.buyBtn:Disable()
   else
-    f.buyBtn:SetText("Buy " .. (n > 0 and n or 1)); f.buyBtn:SetEnabled(not buy)
+    f.buyBtn:SetText(L["Buy %d"]:format(n > 0 and n or 1)); f.buyBtn:SetEnabled(not buy)
   end
 end
 
@@ -563,20 +580,20 @@ Refresh = function()
   for i = shown + 1, #rowFrames do rowFrames[i]:Hide() end
   content:SetHeight(math.max(1, shown * ROW))
   if frame.scroll.UpdateScrollChildRect then frame.scroll:UpdateScrollChildRect() end
-  local src = Auctionator and "Prices from Auctionator and the vendors you've visited." or "|cffff8040Vendor prices only: install Auctionator for auction house prices.|r"
+  local src = Auctionator and L["Prices from Auctionator and the vendors you've visited."] or ("|cffff8040" .. L["Vendor prices only: install Auctionator for auction house prices."] .. "|r")
   if frame.hiddenBox then
-    frame.hiddenBox.label:SetText("Show hidden rows" .. (hiddenCount > 0 and (" (" .. hiddenCount .. ")") or ""))
+    frame.hiddenBox.label:SetText(L["Show hidden rows"] .. (hiddenCount > 0 and (" (" .. hiddenCount .. ")") or ""))
   end
-  local who = w.me and ("Level " .. UnitLevel("player") .. ".")
-    or ("For " .. ClassColored(w.class, w.rec.name or "?") .. ", level " .. (w.rec.level or "?") .. ", bags as of " .. Ago(w.rec.seen) .. ".")
+  local who = w.me and L["Level %d."]:format(UnitLevel("player"))
+    or L["For %s, level %s, bags as of %s."]:format(ClassColored(w.class, w.rec.name or "?"), tostring(w.rec.level or "?"), Ago(w.rec.seen))
   status:SetText(who .. "  " .. src)
   if frame.who then frame.who:ShowChoice(); frame.spec:ShowChoice() end
   local t
-  if B.Scanning() then t = "Looking at prices..."
-  elseif not BF.HasPantry() then t = "Install Neutze's Pantry: Best Buys lists the best items for its macros."
-  elseif shown == 0 then t = DB().short and "You have everything you set a target for." or "Nothing found yet: open the auction house with Auctionator, or visit a vendor."
-  elseif missing > 0 then t = "Short of " .. missing .. (total > 0 and (":  |cffffffff" .. B.Money(total) .. "|r") or "")
-  else t = "You have everything you set a target for." end
+  if B.Scanning() then t = L["Looking at prices..."]
+  elseif not BF.HasPantry() then t = L["Install Neutze's Pantry: Best Buys lists the best items for its macros."]
+  elseif shown == 0 then t = DB().short and L["You have everything you set a target for."] or L["Nothing found yet: open the auction house with Auctionator, or visit a vendor."]
+  elseif missing > 0 then t = L["Short of %d"]:format(missing) .. (total > 0 and (":  |cffffffff" .. B.Money(total) .. "|r") or "")
+  else t = L["You have everything you set a target for."] end
   frame.total:SetText(t)
 end
 B.Refresh = Refresh
@@ -643,7 +660,7 @@ local function Menu(parent, width, text, choices, tipTitle, tip)
       if list[1] then list[1].pick() end
     end)
     function dd:ShowChoice() self:SetText(text()) end
-    tip = tip .. " Click for the next one."
+    tip = tip .. " " .. L["Click for the next one."]
   end
   dd:HookScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -659,7 +676,7 @@ local function WhoChoices()
   local list, me = {}, MyKey()
   for key, rec in pairs(Chars()) do
     list[#list + 1] = { key = key, me = key == me, rec = rec,
-      label = ClassColored(rec.class, rec.name or key) .. " |cff909090" .. (rec.level or "") .. "|r" .. (key == me and " |cff909090(you)|r" or ""),
+      label = ClassColored(rec.class, rec.name or key) .. " |cff909090" .. (rec.level or "") .. "|r" .. (key == me and (" |cff909090" .. L["(you)"] .. "|r") or ""),
       on = key == WhoKey(), pick = function() DB().who = (key ~= me) and key or nil; Refresh() end }
   end
   table.sort(list, function(a, b) if a.me ~= b.me then return a.me end return (a.rec.name or "") < (b.rec.name or "") end)
@@ -670,7 +687,7 @@ local function SpecChoices()
   local list = {}
   for _, sp in ipairs(BF.SPECS and BF.SPECS[w.class] or {}) do
     local name = sp[1]
-    list[#list + 1] = { label = name, on = name == w.spec, pick = function()
+    list[#list + 1] = { label = BF.SpecLabel and BF.SpecLabel(name) or name, on = name == w.spec, pick = function()
       DB().specFor = DB().specFor or {}; DB().specFor[WhoKey()] = name; Refresh() end }
   end
   return list
@@ -718,20 +735,20 @@ local function Build()
 
   -- top: what the prices come from, and the two boxes
   status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  f.spec = Menu(f, 150, function() return Who().spec or "Spec" end, SpecChoices, "Spec",
-    "Which stats count for the character you shop for. Starts on its spec from Neutze's Pantry; picking one here only changes this list.")
+  f.spec = Menu(f, 150, function() local s = Who().spec; return s and (BF.SpecLabel and BF.SpecLabel(s) or s) or L["Spec"] end, SpecChoices, L["Spec"],
+    L["Which stats count for the character you shop for. Starts on its spec from Neutze's Pantry; picking one here only changes this list."])
   f.spec:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -26)
   f.who = Menu(f, 150, function()
       local w = Who()
-      return (w.me and "Me: " or "For: ") .. ClassColored(w.class, w.me and (UnitName("player") or "?") or (w.rec.name or "?"))
-    end, WhoChoices, "Shopping for",
-    "The character whose list this is: its class, spec, professions, bags and targets. Your other characters show up here after they log in once with Best Buys.")
+      return (w.me and L["Me: "] or L["For: "]) .. ClassColored(w.class, w.me and (UnitName("player") or "?") or (w.rec.name or "?"))
+    end, WhoChoices, L["Shopping for"],
+    L["The character whose list this is: its class, spec, professions, bags and targets. Your other characters show up here after they log in once with Best Buys."])
   f.who:SetPoint("RIGHT", f.spec, "LEFT", -6, 0)
   status:SetPoint("TOPLEFT", left, -32); status:SetPoint("RIGHT", f.who, "LEFT", -8, 0)
   status:SetJustifyH("LEFT"); status:SetWordWrap(false)
-  shortBox = Check(f, "Only what I'm short of", function() return DB().short end, function(v) DB().short = v; Refresh() end)
-  -- "Open with the auction house" and "Show what doesn't fit my class" moved to the Best Buys options page.
-  ahBox = Check(f, "Rows with nothing found", function() return DB().empty end, function(v) DB().empty = v; Refresh() end)
+  shortBox = Check(f, L["Only what I'm short of"], function() return DB().short end, function(v) DB().short = v; Refresh() end)
+  -- L["Open with the auction house"] and L["Show what doesn't fit my class"] moved to the Best Buys options page.
+  ahBox = Check(f, L["Rows with nothing found"], function() return DB().empty end, function(v) DB().empty = v; Refresh() end)
 
   -- the list, in the inset
   local list = inset or f
@@ -741,7 +758,7 @@ local function Build()
     shortBox:SetPoint("TOPLEFT", status, "BOTTOMLEFT", -4, -4)
   end
   ahBox:SetPoint("LEFT", shortBox.label, "RIGHT", 16, 0)
-  allBox = Check(f, "Show hidden rows", function() return DB().showHidden end, function(v) DB().showHidden = v; Refresh() end)
+  allBox = Check(f, L["Show hidden rows"], function() return DB().showHidden end, function(v) DB().showHidden = v; Refresh() end)
   allBox:SetPoint("LEFT", ahBox.label, "RIGHT", 16, 0)
   f.hiddenBox = allBox
 
@@ -749,11 +766,11 @@ local function Build()
   if inset then head:SetPoint("TOPLEFT", inset, "TOPLEFT", 6, -6)
   else head:SetPoint("TOPLEFT", shortBox, "BOTTOMLEFT", 4, -8) end
   head:SetSize(W - 40, 14)
-  Header(head, "Macro", 4)
-  Header(head, "Best for you", COLS.macro + 4)
-  Header(head, "Alternative", COLS.macro + COLS.best + 4)
-  Header(head, "Have / target", COLS.macro + COLS.best + COLS.cheap - 4)
-  Header(head, "To buy", COLS.macro + COLS.best + COLS.cheap + COLS.have + 8)
+  Header(head, L["Macro"], 4)
+  Header(head, L["Best for you"], COLS.macro + 4)
+  Header(head, L["Alternative"], COLS.macro + COLS.best + 4)
+  Header(head, L["Have / target"], COLS.macro + COLS.best + COLS.cheap - 4)
+  Header(head, L["To buy"], COLS.macro + COLS.best + COLS.cheap + COLS.have + 8)
   local rule = list:CreateTexture(nil, "ARTWORK")
   rule:SetColorTexture(1, 1, 1, .12); rule:SetHeight(1)
   rule:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -3); rule:SetPoint("RIGHT", list, "RIGHT", -8, 0)
@@ -769,7 +786,7 @@ local function Build()
 
   -- bottom: the buttons, right-aligned like Blizzard's windows
   local all = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  all:SetSize(180, 22); all:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, 4); all:SetText("Search what I'm short of")
+  all:SetSize(180, 22); all:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, 4); all:SetText(L["Search what I'm short of"])
   all:SetScript("OnClick", function()
     local names, seen = {}, {}
     for _, row in ipairs(Rows()) do
@@ -777,17 +794,17 @@ local function Build()
       local n = e and e.src ~= "vendor" and GetItemInfo(e.id)
       if n and not seen[n] then seen[n] = true; names[#names + 1] = n end
     end
-    if #names == 0 then P("nothing to search: you're short of nothing the auction house sells.") else Search(names) end
+    if #names == 0 then P(L["nothing to search: you're short of nothing the auction house sells."]) else Search(names) end
   end)
   all:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:AddLine("Search what I'm short of")
-    GameTooltip:AddLine("Searches the best item of every row you're short of at the auction house (Auctionator lists them all at once).", 1, 1, 1, true)
+    GameTooltip:AddLine(L["Search what I'm short of"])
+    GameTooltip:AddLine(L["Searches the best item of every row you're short of at the auction house (Auctionator lists them all at once)."], 1, 1, 1, true)
     GameTooltip:Show()
   end)
   all:SetScript("OnLeave", GameTooltip_Hide)
   local rescan = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  rescan:SetSize(100, 22); rescan:SetPoint("RIGHT", all, "LEFT", -2, 0); rescan:SetText("Rescan")
+  rescan:SetSize(100, 22); rescan:SetPoint("RIGHT", all, "LEFT", -2, 0); rescan:SetText(L["Rescan"])
   rescan:SetScript("OnClick", Rescan)
   f.total = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   f.total:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 9); f.total:SetPoint("RIGHT", rescan, "LEFT", -8, 0)
@@ -811,7 +828,7 @@ function B.Show()
   frame:Show()
 end
 function B.Toggle()
-  if docked then P("Best Buys is open in the auction house, on its Best Buys tab."); return end
+  if docked then P(L["Best Buys is open in the auction house, on its Best Buys tab."]); return end
   if frame and frame:IsShown() then frame:Hide() else autoOpened = false; B.Show() end
 end
 
@@ -879,7 +896,7 @@ local function MakeTab()
   if not (lib and AuctionHouseFrame) then return false end
   local p = CreateFrame("Frame", "NeutzeBestBuysAHTab", AuctionHouseFrame)
   p:SetPoint("TOPLEFT", 4, -28); p:SetPoint("BOTTOMRIGHT", -4, 27)
-  if not pcall(lib.CreateTab, lib, TAB_ID, p, "Best Buys", "Neutze's Best Buys") then return false end
+  if not pcall(lib.CreateTab, lib, TAB_ID, p, L["Best Buys"], "Neutze's Best Buys") then return false end
   p:SetScript("OnShow", Dock)
   p:SetScript("OnHide", Undock)
   tabPanel = p
@@ -902,8 +919,8 @@ end
 -- ---------- minimap button and LibDataBroker launcher ----------
 local function Tooltip(tt)
   tt:AddLine("Neutze's Best Buys")
-  tt:AddLine("Click: the best and cheapest item for every Pantry macro.", 1, 1, 1, true)
-  tt:AddLine("Right-click: settings.", .7, .7, .7)
+  tt:AddLine(L["Click: the best and cheapest item for every Pantry macro."], 1, 1, 1, true)
+  tt:AddLine(L["Right-click: settings."], .7, .7, .7)
 end
 local function OnClick(_, button)
   if button == "RightButton" then BF.Open() else B.Toggle() end
@@ -959,7 +976,7 @@ end
 local function SetupLaunchers()
   local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
   local obj = ldb and ldb:NewDataObject("Neutze's Best Buys", {
-    type = "launcher", label = "Best Buys", icon = "Interface\\Icons\\INV_Misc_Coin_02",
+    type = "launcher", label = L["Best Buys"], icon = "Interface\\Icons\\INV_Misc_Coin_02",
     OnClick = OnClick, OnTooltipShow = Tooltip,
   })
   dbicon = obj and LibStub("LibDBIcon-1.0", true)
@@ -973,11 +990,11 @@ end
 
 -- The Best Buys options page shows these boxes; the window keeps only the ones that change what you see.
 function B.OptionBoxes(p, anchor)
-  local m = Check(p, "Minimap button", function() return AccountDB().shown end, SetMinimapShown)
+  local m = Check(p, L["Minimap button"], function() return AccountDB().shown end, SetMinimapShown)
   m:SetPoint("LEFT", anchor, "RIGHT", 12, 0)
-  local a = Check(p, "Open with the auction house", function() return DB().withAH end, function(v) DB().withAH = v end)
+  local a = Check(p, L["Open with the auction house"], function() return DB().withAH end, function(v) DB().withAH = v end)
   a:SetPoint("LEFT", m.label, "RIGHT", 10, 0)
-  local all = Check(p, "Show what doesn't fit my class", function() return DB().all end, function(v) DB().all = v; Refresh() end)
+  local all = Check(p, L["Show what doesn't fit my class"], function() return DB().all end, function(v) DB().all = v; Refresh() end)
   all:SetPoint("LEFT", a.label, "RIGHT", 10, 0)
 end
 

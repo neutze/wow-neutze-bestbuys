@@ -8,6 +8,8 @@ local BF = NeutzePantry
 if not BF or not BF.Needs or not BF.Needs("Neutze's Best Buys", 2) or BF.Replaces("Neutze's Best Buys", "NeutzePantry_BestBuys") then return end
 local GetItemInfo = BF.API.GetItemInfo
 local P = BF.Printer("Neutze's Best Buys")
+local _, ns = ...
+local L = ns.L
 local B = {}
 BF.BestBuys = B
 
@@ -72,7 +74,7 @@ local function LevelOK(id, text)
   local level = B.level or UnitLevel("player")
   local _, _, _, ilvl, min = GetItemInfo(id)
   if min and min > 1 then return min <= level end
-  local req = tonumber((text or ""):match("requires level (%d+)"))
+  local req = tonumber((text or ""):match(L["requires level (%d+)"])) or tonumber((text or ""):match("requires level (%d+)"))
   if req then return req <= level end
   if min == 1 then return true end
   return not (ilvl and ilvl > level + 10)
@@ -137,10 +139,10 @@ function B.Scan(done, level)
 end
 
 local function Money(c)
-  if not c then return "no price" end
+  if not c then return L["no price"] end
   return BF.Money(c)
 end
-local function Name(id) return (GetItemInfo(id)) or ("item " .. id) end
+local function Name(id) return (GetItemInfo(id)) or L["item %d"]:format(id) end
 B.Money, B.Name, B.Price = Money, Name, Price
 function B.LastScan() return lastScan end
 function B.Scanning() return scanning end
@@ -155,9 +157,9 @@ function B.Lines()
         local e = r[c.key]
         if e and e.best then
           if not any then lines[#lines + 1] = "|cffffd100" .. (sec.page or sec.title) .. "|r"; any = true end
-          local s = string.format("  %s: best %s (%s, %s)", c.label, Name(e.best.id), Money(e.best.price), e.best.src or "-")
+          local s = L["  %s: best %s (%s, %s)"]:format(c.label, Name(e.best.id), Money(e.best.price), e.best.src and L[e.best.src] or "-")
           if e.cheap and e.cheap.id ~= e.best.id then
-            s = s .. string.format(", cheapest %s (%s, %s)", Name(e.cheap.id), Money(e.cheap.price), e.cheap.src)
+            s = s .. L[", cheapest %s (%s, %s)"]:format(Name(e.cheap.id), Money(e.cheap.price), L[e.cheap.src])
           end
           lines[#lines + 1] = s
         end
@@ -170,17 +172,17 @@ end
 local function PrintAll()
   local lines = B.Lines()
   if #lines == 0 then
-    P("no consumables found yet. Open the auction house with Auctionator (it scans prices), or visit a vendor.")
+    P(L["no consumables found yet. Open the auction house with Auctionator (it scans prices), or visit a vendor."])
     return
   end
-  P("best buys for level " .. UnitLevel("player") .. (Auctionator and "" or " (no Auctionator: vendor items and bags only)") .. ":")
+  P((Auctionator and L["best buys for level %d:"] or L["best buys for level %d (no Auctionator: vendor items and bags only):"]):format(UnitLevel("player")))
   for _, l in ipairs(lines) do print(l) end
 end
 
 -- /np best opens the window (NeutzeBestBuys_Window.lua); /np best print writes the list to chat.
 BF.commands.best = function(rest)
   if B.Toggle and not (rest or ""):find("print") then B.Toggle(); return end
-  P("looking at prices..."); B.Scan(PrintAll)
+  P(L["looking at prices..."]); B.Scan(PrintAll)
 end
 
 local ev = CreateFrame("Frame")
@@ -188,25 +190,24 @@ ev:RegisterEvent("MERCHANT_SHOW")
 ev:SetScript("OnEvent", function() C_Timer.After(0.2, RememberVendor) end)
 
 -- ---------- options page ----------
-local SEC = { display = 91, order = 97, page = "Best Buys", title = "Best Buys: what to buy at your level" }
+local SEC = { display = 91, order = 97, page = L["Best Buys"], title = L["Best Buys: what to buy at your level"] }
 SEC.custom = function(p, h)
   if not BF.HasPantry() then
     local n = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     n:SetPoint("TOPLEFT", h, "BOTTOMLEFT", 0, -6)
-    n:SetText("Install Neutze's Pantry: Best Buys lists the best items for its macros.")
+    n:SetText(L["Install Neutze's Pantry: Best Buys lists the best items for its macros."])
     SEC.height = 30
     return n
   end
   local intro = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   intro:SetPoint("TOPLEFT", h, "BOTTOMLEFT", 0, -6)
   intro:SetWidth(BF.CONTENT_W()); intro:SetJustifyH("LEFT")
-  intro:SetText("The best item you can use at your level for each Pantry macro, and the cheapest one. Prices come from "
-    .. (Auctionator and "Auctionator (scan the auction house to refresh them)" or "|cffff8040vendors only (install Auctionator for auction house prices)|r")
-    .. " and from the vendors you've visited. /np best opens the shopping window, /np best print writes the list to chat.")
+  intro:SetText(L["The best item you can use at your level for each Pantry macro, and the cheapest one. Prices come from %s and from the vendors you've visited. /np best opens the shopping window, /np best print writes the list to chat."]:format(
+    Auctionator and L["Auctionator (scan the auction house to refresh them)"] or ("|cffff8040" .. L["vendors only (install Auctionator for auction house prices)"] .. "|r")))
   local btn = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
-  btn:SetSize(120, 22); btn:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -8); btn:SetText("Rescan")
+  btn:SetSize(120, 22); btn:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -8); btn:SetText(L["Rescan"])
   local open = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
-  open:SetSize(140, 22); open:SetPoint("LEFT", btn, "RIGHT", 8, 0); open:SetText("Open the window")
+  open:SetSize(140, 22); open:SetPoint("LEFT", btn, "RIGHT", 8, 0); open:SetText(L["Open the window"])
   open:SetScript("OnClick", function() if B.Show then B.Show() end end)
   if B.OptionBoxes then B.OptionBoxes(p, open) end
   local body = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -215,19 +216,19 @@ SEC.custom = function(p, h)
   local shownLines = 0
   local function show()                       -- fills the text in place and grows the page; no rebuild
     local lines = B.Lines()
-    body:SetText(#lines > 0 and table.concat(lines, "\n") or "Nothing found yet: open the auction house with Auctionator, or visit a vendor.")
+    body:SetText(#lines > 0 and table.concat(lines, "\n") or L["Nothing found yet: open the auction house with Auctionator, or visit a vendor."])
     local extra = (math.max(1, #lines) - math.max(1, shownLines)) * 13
     shownLines = #lines
     if extra ~= 0 and p.GetHeight and p.SetHeight then p:SetHeight(p:GetHeight() + extra) end
   end
-  btn:SetScript("OnClick", function() body:SetText("Looking at prices..."); B.Scan(show) end)
+  btn:SetScript("OnClick", function() body:SetText(L["Looking at prices..."]); B.Scan(show) end)
   -- Pages are built at login: the price scan waits until this page is first shown.
   if lastScan then show()
   else
-    body:SetText("Click Rescan to look at prices.")
+    body:SetText(L["Click Rescan to look at prices."])
     local scanned = false
     if p.HookScript then p:HookScript("OnShow", function()
-      if not scanned and not lastScan then scanned = true; body:SetText("Looking at prices..."); B.Scan(show) end
+      if not scanned and not lastScan then scanned = true; body:SetText(L["Looking at prices..."]); B.Scan(show) end
     end) end
   end
   local lines = #B.Lines()
